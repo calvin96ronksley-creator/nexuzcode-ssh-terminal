@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Check, Copy, Play, Server, ShieldCheck } from 'lucide-react';
+import { BookOpen, Check, Copy, Download, FileTerminal, Play, Server, ShieldCheck } from 'lucide-react';
 import { ConnectionState, LogSeverity, LogSource, VmConnectionConfig } from '../types/vm';
+import setupHandbookMd from '../../docs/SETUP_HANDBUCH.md?raw';
+import setupScriptSh from '../../scripts/setup-nexuzconn.sh?raw';
 
 interface BackendSetupViewProps {
   connectionConfig: VmConnectionConfig;
@@ -117,25 +119,34 @@ server.listen(8443, '127.0.0.1', () => {
   console.log('AetherVM Agent listening on 127.0.0.1:8443');
 });`;
 
-const SYSTEMD_NGINX_CONFIG = `# /etc/nginx/sites-available/aethervm.conf
+const SYSTEMD_NGINX_CONFIG = `# /etc/nginx/sites-available/nexuzconn.nexuzcode.de
 server {
     listen 443 ssl http2;
-    server_name vm-api.deine-domain.de;
+    server_name nexuzconn.nexuzcode.de;
 
-    ssl_certificate /etc/letsencrypt/live/vm-api.deine-domain.de/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/vm-api.deine-domain.de/privkey.pem;
+    root /var/www/nexuzconn;
+    index index.html;
+
+    ssl_certificate /etc/letsencrypt/live/nexuzconn.nexuzcode.de/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/nexuzconn.nexuzcode.de/privkey.pem;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
 
     location /ws {
         proxy_pass http://127.0.0.1:8443;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
         proxy_read_timeout 3600s;
     }
 
     location /api/ {
         proxy_pass http://127.0.0.1:8443;
         proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
     }
 }`;
 
@@ -148,11 +159,23 @@ export const BackendSetupView: React.FC<BackendSetupViewProps> = ({
 }) => {
   const [copiedBlock, setCopiedBlock] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<string | null>(null);
+  const [showHandbook, setShowHandbook] = useState<boolean>(false);
 
   const copySnippet = (id: string, text: string) => {
     navigator.clipboard.writeText(text);
     setCopiedBlock(id);
     setTimeout(() => setCopiedBlock(null), 1600);
+  };
+
+  const downloadAsset = (filename: string, content: string, mimeType: string) => {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    emitLog('vm-agent', 'AUDIT', `Downloaded setup asset: ${filename} (${content.length} B)`);
   };
 
   const testLiveConnection = async () => {
@@ -186,14 +209,90 @@ export const BackendSetupView: React.FC<BackendSetupViewProps> = ({
   return (
     <div className="flex flex-col gap-6 pb-8">
       {/* Header */}
-      <div className="border-b border-slate-800/80 pb-4">
-        <h2 className="font-display text-xl font-semibold text-slate-100">
-          Ubuntu VPS Mini-VM Backend &amp; Verbindung
-        </h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Verbinde dieses Frontend direkt per WebSocket &amp; REST API mit deiner Ubuntu-VPS-Mini-VM oder teste lokal in der OverlayFS-Sandbox.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-800/80 pb-4">
+        <div>
+          <h2 className="font-display text-xl font-semibold text-slate-100">
+            Ubuntu VPS Mini-VM Backend &amp; Setup-Paket
+          </h2>
+          <p className="mt-1 text-xs text-slate-400">
+            Verbinde dieses Frontend per WebSocket &amp; REST API mit deinem Ubuntu KVM VPS oder lade das vollständige Betriebshandbuch samt All-in-One-Skript herunter.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowHandbook((v) => !v)}
+            className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0B101B] px-3 py-2 text-xs font-medium text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap shrink-0"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-cyan-400" />
+            <span>{showHandbook ? 'Handbuch ausblenden' : 'Handbuch lesen'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadAsset('SETUP_HANDBUCH.md', setupHandbookMd, 'text/markdown;charset=utf-8')
+            }
+            className="flex items-center gap-1.5 rounded-md border border-cyan-400/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Setup-Handbuch (.md)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadAsset('setup-nexuzconn.sh', setupScriptSh, 'text/x-shellscript;charset=utf-8')
+            }
+            className="flex items-center gap-1.5 rounded-md bg-cyan-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-300 whitespace-nowrap shrink-0"
+          >
+            <FileTerminal className="h-3.5 w-3.5" />
+            <span>All-in-One-Skript (.sh)</span>
+          </button>
+        </div>
       </div>
+
+      {/* Expandable Full Handbook Preview */}
+      {showHandbook && (
+        <section className="rounded-lg border border-cyan-500/30 bg-[#070B12]">
+          <div className="flex items-center justify-between border-b border-slate-800 bg-[#0B111D] px-4 py-3">
+            <div className="flex items-center gap-2">
+              <BookOpen className="h-4 w-4 text-cyan-400" />
+              <h3 className="font-display text-sm font-semibold text-slate-100">
+                docs/SETUP_HANDBUCH.md — Komplettes KVM &amp; OverlayFS Betriebshandbuch
+              </h3>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => copySnippet('handbook', setupHandbookMd)}
+                className="flex items-center gap-1.5 rounded border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:border-cyan-400/50 hover:text-cyan-200 whitespace-nowrap"
+              >
+                {copiedBlock === 'handbook' ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copiedBlock === 'handbook' ? 'Kopiert' : 'Markdown kopieren'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadAsset('SETUP_HANDBUCH.md', setupHandbookMd, 'text/markdown;charset=utf-8')
+                }
+                className="flex items-center gap-1.5 rounded bg-cyan-400 px-2.5 py-1 text-xs font-semibold text-slate-950 hover:bg-cyan-300 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Herunterladen</span>
+              </button>
+            </div>
+          </div>
+          <pre className="console-scroll max-h-[420px] overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-200 whitespace-pre-wrap">
+            {setupHandbookMd}
+          </pre>
+        </section>
+      )}
 
       {/* Connection Settings Card */}
       <div className="rounded-lg border border-cyan-500/25 bg-[#0B101B] p-5">

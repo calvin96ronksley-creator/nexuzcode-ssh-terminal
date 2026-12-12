@@ -62,25 +62,99 @@ const VIEW_TITLES: Record<WorkspaceView, string> = {
   'backend-setup': 'Ubuntu VPS Backend-Setup',
 };
 
+function resolveInitialConnection(): VmConnectionConfig {
+  const envMode = import.meta.env.VITE_DEFAULT_MODE === 'live' ? 'live' : 'sandbox';
+  const envWsUrl = import.meta.env.VITE_DEFAULT_WS_URL || 'wss://nexuzconn.nexuzcode.de/ws';
+  const envApiUrl = import.meta.env.VITE_DEFAULT_API_URL || 'https://nexuzconn.nexuzcode.de';
+
+  let mode: VmConnectionConfig['mode'] = envMode;
+  let token = '';
+
+  if (typeof window !== 'undefined') {
+    const hash = window.location.hash.replace(/^#/, '');
+    if (hash) {
+      const params = new URLSearchParams(hash);
+      const hashToken = params.get('token');
+      const hashMode = params.get('mode');
+      if (hashToken) {
+        token = hashToken;
+        window.sessionStorage.setItem('nexuzconn_token', hashToken);
+      }
+      if (hashMode === 'live' || hashMode === 'sandbox') {
+        mode = hashMode;
+        window.sessionStorage.setItem('nexuzconn_mode', hashMode);
+      }
+      if (hashToken || hashMode) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    }
+
+    if (!token) {
+      token = window.sessionStorage.getItem('nexuzconn_token') || '';
+    }
+    const storedMode = window.sessionStorage.getItem('nexuzconn_mode');
+    if (storedMode === 'live' || storedMode === 'sandbox') {
+      mode = storedMode;
+    }
+  }
+
+  return {
+    mode,
+    wsUrl: envWsUrl,
+    apiUrl: envApiUrl,
+    authToken: token,
+    vmName: 'ubuntu-mini-vm',
+    activeUser: 'vmadmin',
+  };
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('terminal');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [connectionConfig, setConnectionConfig] = useState<VmConnectionConfig>({
-    mode: 'sandbox',
-    wsUrl: 'wss://vm-api.deine-domain.de/ws',
-    apiUrl: 'https://vm-api.deine-domain.de',
-    authToken: '',
-    vmName: 'ubuntu-mini-vm',
-    activeUser: 'vmadmin',
-  });
-  const [connectionState, setConnectionState] = useState<ConnectionState>('connected');
+  const [connectionConfig, setConnectionConfig] = useState<VmConnectionConfig>(() =>
+    resolveInitialConnection()
+  );
+  const [connectionState, setConnectionState] = useState<ConnectionState>(() =>
+    resolveInitialConnection().mode === 'live' ? 'connecting' : 'connected'
+  );
 
   const [fs, setFs] = useState<Record<string, FsNode>>(() => createInitialFs());
   const [sshKeys, setSshKeys] = useState<SshKeyEntry[]>(INITIAL_SSH_KEYS);
   const [users, setUsers] = useState<VmUser[]>(INITIAL_USERS);
   const [logs, setLogs] = useState<LogEntry[]>(INITIAL_LOGS);
   const [isLogStreaming, setIsLogStreaming] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (connectionConfig.mode !== 'live') {
+      setConnectionState('connected');
+      return;
+    }
+    if (!connectionConfig.authToken) {
+      setConnectionState('disconnected');
+      return;
+    }
+
+    window.sessionStorage.setItem('nexuzconn_token', connectionConfig.authToken);
+    window.sessionStorage.setItem('nexuzconn_mode', connectionConfig.mode);
+
+    let cancelled = false;
+    setConnectionState('connecting');
+    fetch(`${connectionConfig.apiUrl.replace(/\/$/, '')}/api/health`, {
+      headers: { Authorization: `Bearer ${connectionConfig.authToken}` },
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!cancelled) setConnectionState('connected');
+      })
+      .catch(() => {
+        if (!cancelled) setConnectionState('error');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [connectionConfig.mode, connectionConfig.apiUrl, connectionConfig.authToken]);
 
   const emitLog = useCallback(
     (source: LogSource, severity: LogSeverity, message: string, pid = 412) => {
