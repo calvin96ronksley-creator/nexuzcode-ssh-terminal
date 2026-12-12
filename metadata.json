@@ -1,0 +1,6 @@
+{
+  "name": "AetherVM Console",
+  "description": "Futuristische Web-Konsole zur Echtzeit-Steuerung einer Ubuntu-VPS-Mini-VM mit OverlayFS Read-Only-Binaries, Dateidownloads, SSH-Key-Verwaltung, Log-Monitoring und Benutzerverwaltung.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
